@@ -150,6 +150,23 @@ def _handler_for(
                 except OSError:
                     pass
 
+        def _extend_request_acquisition(self, seconds: float) -> None:
+            deadline = getattr(self, "_deadline_timer", None)
+            if deadline is None:
+                return
+            with self._deadline_lock:
+                if not self._deadline_active or self._deadline_expired:
+                    return
+                deadline.cancel()
+                extended = Timer(seconds, self._expire_request_acquisition)
+                extended.daemon = True
+                self._deadline_timer = extended
+                try:
+                    self.connection.settimeout(seconds)
+                except OSError:
+                    pass
+                extended.start()
+
         def _finish_request_acquisition(self) -> bool:
             deadline = getattr(self, "_deadline_timer", None)
             if deadline is None:
@@ -237,6 +254,9 @@ def _handler_for(
                     spool = None
                     try:
                         if length and api.is_large_binary_upload(self.command, self.path):
+                            self._extend_request_acquisition(
+                                max(request_timeout_seconds, 30.0)
+                            )
                             spool = tempfile.SpooledTemporaryFile(max_size=1_048_576, mode="w+b", dir=spool_dir)
                             remaining = length
                             while remaining:
