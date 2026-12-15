@@ -51,8 +51,9 @@ function sizeLabel(bytes: number) {
 export function MaterialIntakeView({ workspaceId }: MaterialIntakeViewProps) {
   const [state, setState] = useState<ViewState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
-  const [selected, setSelected] = useState<File | null>(null);
+  const [selected, setSelected] = useState<File[]>([]);
   const [importing, setImporting] = useState(false);
+  const [queueProgress, setQueueProgress] = useState<{ current: number; total: number; filename: string } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const [inventoryRefresh, setInventoryRefresh] = useState(0);
   const importButton = useRef<HTMLButtonElement | null>(null);
@@ -150,34 +151,48 @@ export function MaterialIntakeView({ workspaceId }: MaterialIntakeViewProps) {
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (selected === null || importing || state.kind !== "ready") return;
+    if (selected.length === 0 || importing || state.kind !== "ready") return;
+    const files = [...selected];
     const controller = new AbortController();
     activeImport.current = controller;
     setImporting(true);
     setImportError(null);
+    let failed = false;
     try {
-      const imported = await importCaseDocument(workspaceId, selected, controller.signal);
-      if (!controller.signal.aborted) {
-        setState((current) => current.kind === "ready"
-          ? { kind: "ready", items: withoutDuplicate(current.items, imported) }
-          : current);
-        setSelected(null);
-        setNotice(null);
-        previous.current = { ...previous.current, [imported.content_id]: "PROCESSING" };
-        setProcessingCheck((value) => value + 1);
-        setInventoryRefresh((value) => value + 1);
-        if (fileInput.current !== null) fileInput.current.value = "";
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setImportError(message(error));
-        if (error instanceof MaterialApiError && error.kind === "unconfirmed") {
-          void refreshAfterUnconfirmedImport();
+      for (let index = 0; index < files.length; index += 1) {
+        if (controller.signal.aborted) break;
+        const file = files[index];
+        setQueueProgress(files.length > 1 ? { current: index + 1, total: files.length, filename: file.name } : null);
+        try {
+          const imported = await importCaseDocument(workspaceId, file, controller.signal);
+          if (!controller.signal.aborted) {
+            setState((current) => current.kind === "ready"
+              ? { kind: "ready", items: withoutDuplicate(current.items, imported) }
+              : current);
+            setNotice(null);
+            previous.current = { ...previous.current, [imported.content_id]: "PROCESSING" };
+            setProcessingCheck((value) => value + 1);
+            setInventoryRefresh((value) => value + 1);
+          }
+        } catch (error) {
+          failed = true;
+          if (!controller.signal.aborted) {
+            setImportError(files.length > 1 ? `${file.name}: ${message(error)}` : message(error));
+            if (error instanceof MaterialApiError && error.kind === "unconfirmed") {
+              void refreshAfterUnconfirmedImport();
+            }
+          }
+          break;
         }
+      }
+      if (!controller.signal.aborted && !failed) {
+        setSelected([]);
+        if (fileInput.current !== null) fileInput.current.value = "";
       }
     } finally {
       if (!controller.signal.aborted) {
         setImporting(false);
+        setQueueProgress(null);
         requestAnimationFrame(() => importButton.current?.focus());
       }
       if (activeImport.current === controller) activeImport.current = null;
@@ -228,9 +243,10 @@ export function MaterialIntakeView({ workspaceId }: MaterialIntakeViewProps) {
             ref={fileInput}
             type="file"
             accept=".pdf,application/pdf"
+            multiple
             disabled={importing}
             onChange={(event) => {
-              setSelected(event.currentTarget.files?.[0] ?? null);
+              setSelected(Array.from(event.currentTarget.files ?? []));
               setImportError(null);
             }}
           />
@@ -238,15 +254,19 @@ export function MaterialIntakeView({ workspaceId }: MaterialIntakeViewProps) {
             ref={importButton}
             className="primary-action"
             type="submit"
-            disabled={selected === null || importing}
+            disabled={selected.length === 0 || importing}
           >
-            {importing ? "Processando PDF…" : "Importar PDF"}
+            {importing
+              ? (queueProgress ? `Enviando ${queueProgress.current} de ${queueProgress.total}…` : "Processando PDF…")
+              : (selected.length > 1 ? `Importar ${selected.length} PDFs` : "Importar PDF")}
           </button>
         </form>
       </div>
       {importing ? (
         <p className="material-import-status" role="status" aria-live="polite">
-          Leitura local em andamento. OCR será usado somente nas páginas sem texto útil.
+          {queueProgress
+            ? `Enviando arquivo ${queueProgress.current} de ${queueProgress.total}: ${queueProgress.filename}. Leitura local em andamento.`
+            : "Leitura local em andamento. OCR será usado somente nas páginas sem texto útil."}
         </p>
       ) : null}
       {importError ? <p className="material-message material-message--error" role="alert">{importError}</p> : null}
@@ -306,7 +326,11 @@ export function MaterialIntakeView({ workspaceId }: MaterialIntakeViewProps) {
             </li>
             ))}
           </ul>
-          <PjeDocumentAvailability workspaceId={workspaceId} refreshKey={inventoryRefresh} />
+          <PjeDocumentAvailability
+            workspaceId={workspaceId}
+            refreshKey={inventoryRefresh}
+            sourceNames={new Map(state.items.map((item) => [item.content_id, item.original_filename]))}
+          />
         </>
       )}
     </section>

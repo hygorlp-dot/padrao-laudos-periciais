@@ -64,6 +64,34 @@ describe("material intake view", () => {
       await screen.findByRole("heading", { name: "Nenhum documento importado" }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Selecionar PDF")).toHaveAttribute("accept", ".pdf,application/pdf");
+    expect(screen.getByLabelText("Selecionar PDF")).toHaveAttribute("multiple");
+  });
+
+  test("imports multiple selected PDFs sequentially in a queue", async () => {
+    const SECOND_ID = "33333333-3333-4333-8333-333333333333";
+    const SECOND_ITEM = { ...ITEM, content_id: SECOND_ID, original_filename: "Autos sintéticos 2.pdf" };
+    let postCount = 0;
+    vi.stubGlobal("fetch", routedFetch({
+      [`GET ${ROOT}/materials`]: () => jsonResponse(200, { items: [] }),
+      [`GET ${ROOT}/material-processing`]: () => jsonResponse(200, { items: [] }),
+      [`POST ${ROOT}/materials`]: () => {
+        postCount += 1;
+        return jsonResponse(202, postCount === 1 ? ITEM : SECOND_ITEM);
+      },
+    }));
+    const user = userEvent.setup();
+    render(<MaterialIntakeView workspaceId={WORKSPACE_ID} />);
+
+    const input = await screen.findByLabelText("Selecionar PDF");
+    await user.upload(input, [
+      new File(["%PDF-1.7\n1\n%%EOF\n"], ITEM.original_filename, { type: "application/pdf" }),
+      new File(["%PDF-1.7\n2\n%%EOF\n"], SECOND_ITEM.original_filename, { type: "application/pdf" }),
+    ]);
+    await user.click(screen.getByRole("button", { name: "Importar 2 PDFs" }));
+
+    expect(await screen.findByText(ITEM.original_filename)).toBeInTheDocument();
+    expect(await screen.findByText(SECOND_ITEM.original_filename)).toBeInTheDocument();
+    expect(postCount).toBe(2);
   });
 
   test("imports a PDF, exposes progress and renders a safe open action", async () => {

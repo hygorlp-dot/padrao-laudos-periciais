@@ -4,20 +4,34 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 
-  --color-mineral: #f2f4f1;
-  --color-paper: #fcfdfb;
-  --color-graphite: #18201d;
-  --color-graphite-soft: #25302b;
-  --color-slate: #5c655f;
-  --color-rule: #d6dcd7;
-  --color-rule-dark: #3b4741;
-  /* Borda de controle sobre papel: 3:1 contra o fundo, como pede WCAG 1.4.11. */
-  --color-rule-strong: #8a948d;
-  --color-ochre: #7b570d;
-  --color-ochre-bright: #c59a2a;
-  --color-error: #9a3f2f;
-  --color-focus: #185f72;
-  --color-focus-on-dark: #84cbd6;
+  --color-mineral: #eef3f7;
+  --color-paper: #ffffff;
+  --color-graphite: #0f172a;
+  --color-graphite-soft: #1e293b;
+  --color-slate: #475569;
+  --color-rule: #dbe3ec;
+  --color-rule-dark: rgba(148, 163, 184, 0.22);
+  /* Borda de controle sobre papel/glass: >= 3:1 contra o fundo (WCAG 1.4.11). */
+  --color-rule-strong: #64748b;
+  --color-ochre: #0e7490;
+  --color-ochre-bright: #38bdf8;
+  --color-accent-warm: #d97706;
+  --color-error: #be123c;
+  --color-focus: #0284c7;
+  --color-focus-on-dark: #7dd3fc;
+
+  /* Superfícies glass e elevação calibrada */
+  --glass-bg: rgba(255, 255, 255, 0.76);
+  --glass-bg-strong: rgba(248, 251, 254, 0.94);
+  --glass-border: rgba(15, 23, 42, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.88);
+  --glass-blur: blur(14px) saturate(145%);
+  --glass-shadow:
+    0 10px 30px -14px rgba(15, 23, 42, 0.14),
+    0 2px 6px -2px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 var(--glass-highlight);
+  --radius-card: 0.85rem;
+  --radius-control: 0.5rem;
 
   --font-display: "Aptos Display", Aptos, "Segoe UI", sans-serif;
   --font-body: Aptos, "Segoe UI", Arial, sans-serif;

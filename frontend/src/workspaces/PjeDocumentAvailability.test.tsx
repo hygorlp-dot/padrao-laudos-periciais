@@ -70,3 +70,22 @@ test("a failed availability save reloads the list so a stale revision cannot wed
     expect.objectContaining({ method: "GET" }),
   );
 });
+
+test("keeps current workspace PJe list visible without flicker during refresh and displays source PDF name", async () => {
+  let resolveRefresh: (value: Response) => void = () => undefined;
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response(inventory(1, true)))
+    .mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveRefresh = resolve; }));
+  vi.stubGlobal("fetch", fetch);
+  const names = new Map([[SOURCE, "Autos-01.pdf"]]);
+  const { rerender } = render(<PjeDocumentAvailability workspaceId={ID} refreshKey={0} sourceNames={names} />);
+  expect(await screen.findByText("Petição sintética")).toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Autos-01.pdf · Vara sintética" })).toBeInTheDocument();
+
+  rerender(<PjeDocumentAvailability workspaceId={ID} refreshKey={1} sourceNames={names} />);
+  // Durante a recarga do mesmo workspace, a lista existente continua visível (sem flicker).
+  expect(screen.getByText("Petição sintética")).toBeInTheDocument();
+
+  resolveRefresh(response(inventory(1, true)));
+  expect(await screen.findByText("Petição sintética")).toBeInTheDocument();
+});

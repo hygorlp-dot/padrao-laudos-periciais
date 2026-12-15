@@ -416,4 +416,28 @@ describe("construction defect analysis source parity", () => {
     expect(values("Alegação relacionada").includes("CLAIM-3")).toBe(restored);
     expect(values("Quesito relacionado").includes("QUESTION-2")).toBe(restored);
   });
+
+  test("shows guided prerequisite state instead of technical error when case analysis or inspection is not started yet", async () => {
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/construction-defect-analysis")) return Promise.resolve(response(404, {}));
+      if (url.endsWith("/inspection-session")) return Promise.resolve(response(404, {}));
+      if (url.endsWith("/case-analysis")) return Promise.resolve(response(404, {}));
+      return Promise.resolve(response(404, {}));
+    }));
+    render(<ConstructionDefectAnalysisView workspaceId={ID} />);
+
+    expect(await screen.findByRole("heading", { name: "Análise técnica ainda não disponível" })).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Ir para Análise" })).toHaveAttribute("href", `/pericias/${ID}/analise`);
+    expect(screen.getByRole("link", { name: "Ir para Vistoria" })).toHaveAttribute("href", `/pericias/${ID}/vistoria`);
+  });
+
+  test("keeps honest error alert when local service is unavailable", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(response(503, {}))));
+    render(<ConstructionDefectAnalysisView workspaceId={ID} />);
+
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Não foi possível carregar a análise" })).toBeInTheDocument();
+  });
 });
