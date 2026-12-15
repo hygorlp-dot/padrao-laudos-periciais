@@ -74,6 +74,7 @@ class CaseDocumentTexts:
     max_entries: int = 32
     _memo: OrderedDict = field(default_factory=OrderedDict)
     _lock: Lock = field(default_factory=Lock)
+    _inflight: dict = field(default_factory=dict)
 
     def _pages(self, workspace_id, document, capacity: int) -> tuple:
         key = (str(workspace_id), str(document.content_id), document.checksum_sha256)
@@ -81,25 +82,38 @@ class CaseDocumentTexts:
             if key in self._memo:
                 self._memo.move_to_end(key)
                 return self._memo[key]
-        cache = _ReadOnlyPageCache(RevisionOcrPageCache(self.revisions, workspace_id, self.clock, self.ids))
-        with self.open_document.execute(workspace_id, document.content_id) as opened:
-            metadata = opened.metadata
-            if metadata.workspace_id != workspace_id:
-                raise RepositoryIntegrityError("case document belongs to another workspace")
-            if (str(metadata.content_id), metadata.checksum_sha256, metadata.original_filename) != (
-                str(document.content_id), document.checksum_sha256, document.original_filename,
-            ):
-                raise RepositoryIntegrityError("case document identity diverges from its listing")
-            extracted = self.extractor.extract(opened.stream, document_sha256=document.checksum_sha256, page_cache=cache)
-        if extracted.document_sha256 != document.checksum_sha256:
-            raise RepositoryIntegrityError("case document text diverges from its source")
-        pages = tuple(extracted.pages)
-        with self._lock:
-            self._memo[key] = pages
-            self._memo.move_to_end(key)
-            while len(self._memo) > capacity:
-                self._memo.popitem(last=False)
-        return pages
+            key_lock = self._inflight.get(key)
+            if key_lock is None:
+                key_lock = Lock()
+                self._inflight[key] = key_lock
+        with key_lock:
+            try:
+                with self._lock:
+                    if key in self._memo:
+                        self._memo.move_to_end(key)
+                        return self._memo[key]
+                cache = _ReadOnlyPageCache(RevisionOcrPageCache(self.revisions, workspace_id, self.clock, self.ids))
+                with self.open_document.execute(workspace_id, document.content_id) as opened:
+                    metadata = opened.metadata
+                    if metadata.workspace_id != workspace_id:
+                        raise RepositoryIntegrityError("case document belongs to another workspace")
+                    if (str(metadata.content_id), metadata.checksum_sha256, metadata.original_filename) != (
+                        str(document.content_id), document.checksum_sha256, document.original_filename,
+                    ):
+                        raise RepositoryIntegrityError("case document identity diverges from its listing")
+                    extracted = self.extractor.extract(opened.stream, document_sha256=document.checksum_sha256, page_cache=cache)
+                if extracted.document_sha256 != document.checksum_sha256:
+                    raise RepositoryIntegrityError("case document text diverges from its source")
+                pages = tuple(extracted.pages)
+                with self._lock:
+                    self._memo[key] = pages
+                    self._memo.move_to_end(key)
+                    while len(self._memo) > capacity:
+                        self._memo.popitem(last=False)
+                return pages
+            finally:
+                with self._lock:
+                    self._inflight.pop(key, None)
 
     def execute(self, workspace_id) -> tuple[CaseDocumentText, ...]:
         result = []

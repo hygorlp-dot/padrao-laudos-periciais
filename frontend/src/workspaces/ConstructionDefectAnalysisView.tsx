@@ -1,9 +1,11 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { navigate } from "../app/router";
+import { workspacePath } from "../routes/routeCatalog";
 import { formatDateTime, stateLabel } from "../ui/labels";
 import { useExpertIdentity } from "../data/expertIdentity";
 import { TechnicalDetails } from "../ui/TechnicalDetails";
 
-import { derivedFromUnavailable, getCaseAnalysis, isEffectiveItem, unavailableDocumentIds, type AnalysisItem, type CaseAnalysisEnvelope } from "../data/caseAnalysis";
+import { CaseAnalysisApiError, derivedFromUnavailable, getCaseAnalysis, isEffectiveItem, unavailableDocumentIds, type AnalysisItem, type CaseAnalysisEnvelope } from "../data/caseAnalysis";
 import {
   ConstructionDefectAnalysisApiError,
   effectivePathologyReview,
@@ -15,7 +17,7 @@ import {
   type ObservationOutcome,
   type PathologyReview,
 } from "../data/constructionDefectAnalysis";
-import { getInspectionSession, type InspectionEnvelope } from "../data/inspectionSession";
+import { getInspectionSession, InspectionSessionApiError, type InspectionEnvelope } from "../data/inspectionSession";
 
 type ReadyState = {
   kind: "ready";
@@ -23,7 +25,12 @@ type ReadyState = {
   inspection: InspectionEnvelope;
   caseAnalysis: CaseAnalysisEnvelope;
 };
-type State = { kind: "loading" } | { kind: "error" } | ReadyState;
+type PrerequisitesState = {
+  kind: "prerequisites";
+  missingCaseAnalysis: boolean;
+  missingInspection: boolean;
+};
+type State = { kind: "loading" } | { kind: "error" } | PrerequisitesState | ReadyState;
 
 function toggle(items: string[], value: string, checked: boolean) {
   return checked ? [...items, value] : items.filter((item) => item !== value);
@@ -107,11 +114,25 @@ export function ConstructionDefectAnalysisView({ workspaceId }: { workspaceId: s
         if (error instanceof ConstructionDefectAnalysisApiError && error.kind === "not-found") return null;
         throw error;
       }),
-      getInspectionSession(workspaceId, controller.signal),
-      getCaseAnalysis(workspaceId, controller.signal),
+      getInspectionSession(workspaceId, controller.signal).catch((error) => {
+        if (error instanceof InspectionSessionApiError && error.kind === "not-found") return null;
+        throw error;
+      }),
+      getCaseAnalysis(workspaceId, controller.signal).catch((error) => {
+        if (error instanceof CaseAnalysisApiError && error.kind === "not-found") return null;
+        throw error;
+      }),
     ]).then(
       ([analysis, inspection, caseAnalysis]) => {
         if (controller.signal.aborted) return;
+        if (!inspection || !caseAnalysis) {
+          setState({
+            kind: "prerequisites",
+            missingCaseAnalysis: !caseAnalysis,
+            missingInspection: !inspection,
+          });
+          return;
+        }
         setState({ kind: "ready", analysis, inspection, caseAnalysis });
         if (analysis?.snapshot.analysis_final.patologias[0]) {
           setReviewPatId(analysis.snapshot.analysis_final.patologias[0].id);
@@ -221,6 +242,14 @@ export function ConstructionDefectAnalysisView({ workspaceId }: { workspaceId: s
   };
 
   if (state.kind === "loading") return <section className="status-state status-state--loading" role="status"><span className="state-rule" aria-hidden="true"/><div><h2>Carregando análise técnica</h2><p>Reconciliando vistoria, fontes e histórico profissional.</p></div></section>;
+  if (state.kind === "prerequisites") {
+    const missingText = state.missingCaseAnalysis && state.missingInspection
+      ? "Conclua primeiro a Análise do caso e registre a Vistoria para gerar propostas de análise técnica."
+      : state.missingCaseAnalysis
+        ? "Conclua primeiro a Análise do caso para vincular alegações e quesitos à análise técnica."
+        : "Registre primeiro a Vistoria em campo para vincular observações, medições e fotografias.";
+    return <section className="status-state"><span className="state-mark" aria-hidden="true">○</span><div><h2>Análise técnica ainda não disponível</h2><p>{missingText}</p><div className="status-state__actions">{state.missingCaseAnalysis && <a className="text-action" href={workspacePath(workspaceId, "analise")} onClick={navigate}>Ir para Análise</a>}{state.missingInspection && <a className="text-action" href={workspacePath(workspaceId, "vistoria")} onClick={navigate}>Ir para Vistoria</a>}</div></div></section>;
+  }
   if (state.kind === "error") return <section className="status-state status-state--error" role="alert"><span className="state-mark" aria-hidden="true">!</span><div><h2>Não foi possível carregar a análise</h2><p>As autoridades locais necessárias não estão disponíveis ou não passaram pela validação canônica.</p><button className="text-action" type="button" onClick={() => { setState({ kind: "loading" }); setReloadVersion((current) => current + 1); }}>Tentar novamente</button></div></section>;
 
   const snapshot = state.analysis?.snapshot;

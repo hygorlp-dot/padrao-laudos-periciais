@@ -13,6 +13,12 @@ type Command = "item" | "effort" | "travel" | "third-party" | "proposal" | "appr
 const cents = (amount: string) => BigInt(amount.replace(".", ""));
 const decimal = (value: bigint) => `${value / 100n}.${String(value % 100n).padStart(2, "0")}`;
 const money = (amount: string, currency = "BRL") => { const [whole, fraction] = decimal(cents(amount)).split("."); return `${currency === "BRL" ? "R$" : currency}\u00a0${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${fraction}`; };
+function normalizeDecimal(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim().replace(",", ".");
+  const match = /^([0-9]+)(?:\.([0-9]{1,2}))?$/.exec(trimmed);
+  if (!match) return trimmed;
+  return `${match[1]}.${(match[2] ?? "").padEnd(2, "0")}`;
+}
 
 export function BudgetFoundationView({ workspaceId }: { workspaceId: string }) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -28,14 +34,14 @@ export function BudgetFoundationView({ workspaceId }: { workspaceId: string }) {
     setBusy(true);
     try {
       const revision = state.value.revision;
-      const value = kind === "item" ? await addBudgetItem(workspaceId, revision, form.category, form.description, form.quantity, form.unitAmount)
-        : kind === "effort" ? await addProfessionalEffortEstimate(workspaceId, revision, form.professional, form.hours, form.hourlyAmount)
-        : kind === "travel" ? await addTravelEstimate(workspaceId, revision, form.distance, form.amountPerKm, form.description)
-        : kind === "third-party" ? await addThirdPartyEstimate(workspaceId, revision, form.provider, form.amount)
-        : kind === "proposal" ? await addFeeProposal(workspaceId, revision, form.amount, form.rationale)
-        : kind === "approval" ? await recordCourtApproval(workspaceId, revision, form.externalReference, form.amount, form.date)
-        : kind === "expense" ? await recordExpense(workspaceId, revision, form.category, form.amount, form.date, form.description)
-        : await recordPayment(workspaceId, revision, form.amount, form.date, form.reference);
+      const value = kind === "item" ? await addBudgetItem(workspaceId, revision, form.category, form.description, normalizeDecimal(form.quantity), normalizeDecimal(form.unitAmount))
+        : kind === "effort" ? await addProfessionalEffortEstimate(workspaceId, revision, form.professional, normalizeDecimal(form.hours), normalizeDecimal(form.hourlyAmount))
+        : kind === "travel" ? await addTravelEstimate(workspaceId, revision, normalizeDecimal(form.distance), normalizeDecimal(form.amountPerKm), form.description)
+        : kind === "third-party" ? await addThirdPartyEstimate(workspaceId, revision, form.provider, normalizeDecimal(form.amount))
+        : kind === "proposal" ? await addFeeProposal(workspaceId, revision, normalizeDecimal(form.amount), form.rationale)
+        : kind === "approval" ? await recordCourtApproval(workspaceId, revision, form.externalReference, normalizeDecimal(form.amount), form.date)
+        : kind === "expense" ? await recordExpense(workspaceId, revision, form.category, normalizeDecimal(form.amount), form.date, form.description)
+        : await recordPayment(workspaceId, revision, normalizeDecimal(form.amount), form.date, form.reference);
       accept(value);
     } catch { setState({ kind: "error" }); } finally { setBusy(false); }
   };
@@ -61,7 +67,7 @@ export function BudgetFoundationView({ workspaceId }: { workspaceId: string }) {
 type FieldProps = { value: string; onChange: (event: ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void };
 function BudgetCommands({ busy, command, field }: { busy: boolean; command: (event: FormEvent, kind: Command) => Promise<void>; field: (name: string) => FieldProps }) {
   const categories = <><option value="">Selecione</option><option value="PROFESSIONAL_HOURS">Horas profissionais</option><option value="TRAVEL">Deslocamento</option><option value="ASSISTANTS">Assistentes</option><option value="EQUIPMENT">Equipamento</option><option value="TESTS_LABORATORY">Ensaios e laboratório</option><option value="THIRD_PARTY_SERVICES">Serviços de terceiros</option><option value="ADMINISTRATIVE_COSTS">Custos administrativos</option><option value="REVISIONS">Revisões</option><option value="OTHER">Outro</option></>;
-  const amount = (name: string) => <input required inputMode="decimal" pattern="[0-9]+\.[0-9]{2}" {...field(name)}/>;
+  const amount = (name: string) => <input required inputMode="decimal" pattern="[0-9]+([.,][0-9]{1,2})?" placeholder="0,00" title="Informe um valor numérico, por exemplo 250 ou 250,00" {...field(name)}/>;
   return <div className="budget-commands">
     <details><summary>Item orçamentário</summary><form onSubmit={(event) => command(event, "item")}><label>Categoria<select required {...field("category")}>{categories}</select></label><label>Descrição<input required {...field("description")}/></label><label>Quantidade{amount("quantity")}</label><label>Valor unitário{amount("unitAmount")}</label><button type="submit" disabled={busy}>Registrar item orçamentário</button></form></details>
     <details><summary>Esforço profissional</summary><form onSubmit={(event) => command(event, "effort")}><label>Profissional ou assistente<input required {...field("professional")}/></label><label>Horas estimadas{amount("hours")}</label><label>Valor por hora{amount("hourlyAmount")}</label><button type="submit" disabled={busy}>Registrar esforço profissional</button></form></details>

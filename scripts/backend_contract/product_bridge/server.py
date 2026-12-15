@@ -132,6 +132,23 @@ class _ProductRequestHandler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+    def _extend_request_acquisition(self, seconds: float) -> None:
+        deadline = getattr(self, "_deadline_timer", None)
+        if deadline is None:
+            return
+        with self._deadline_lock:
+            if not self._deadline_active or self._deadline_expired:
+                return
+            deadline.cancel()
+            extended = Timer(seconds, self._expire_request_acquisition)
+            extended.daemon = True
+            self._deadline_timer = extended
+            try:
+                self.connection.settimeout(seconds)
+            except OSError:
+                pass
+            extended.start()
+
     def _finish_request_acquisition(self) -> bool:
         deadline = getattr(self, "_deadline_timer", None)
         if deadline is None:
@@ -264,6 +281,9 @@ class _ProductRequestHandler(BaseHTTPRequestHandler):
                             }
                         )
                         if length and large_body_upload:
+                            self._extend_request_acquisition(
+                                max(self.server.request_timeout_seconds, 30.0)
+                            )
                             spool = tempfile.SpooledTemporaryFile(max_size=1_048_576, mode="w+b", dir=self.server.spool_dir)
                             remaining = length
                             while remaining:

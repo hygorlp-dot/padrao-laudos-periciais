@@ -108,9 +108,14 @@ _QUESTION_BREAKS = ("NESTES TERMOS", "TERMOS EM QUE", "PEDE DEFERIMENTO", "RESPO
 # Rodape/cabecalho de pagina do PJe, no formato real e so nas bordas da pagina: nao e
 # texto do quesito nem o encerra. No meio da pagina a mesma expressao e conteudo.
 _PJE_PAGE_MARK = re.compile(
-    r"ASSINADO ELETRONICAMENTE POR\b.*|NUMERO DO DOCUMENTO:\s*\d*\s*|HTTPS?://\S*PJE\S*\s*|NUM\.\s*\d+\s*-\s*PAG\.?\s*\d+\s*"
+    r"ASSINADO ELETRONICAMENTE POR\b.*"
+    r"|ESTE DOCUMENTO FOI ASSINADO\b.*"
+    r"|NUMERO DO DOCUMENTO:\s*\d*\s*"
+    r"|ID\.?\s*\d{6,}\s*(?:-\s*PAG\.?\s*\d+)?\s*"
+    r"|HTTPS?://\S*PJE\S*\s*"
+    r"|NUM\.\s*\d+\s*-\s*PAG\.?\s*\d+\s*"
 )
-_PAGE_EDGE = 4
+_PAGE_EDGE = 6
 # Palavras que nao fecham uma frase: a linha que termina nelas continua na seguinte.
 _FUNCTION_WORDS = frozenset(
     "A AS O OS AO AOS DE DA DAS DO DOS E EM NA NAS NO NOS PARA PELA PELAS PELO PELOS POR COM QUE SE UM UMA SOBRE ENTRE OU".split()

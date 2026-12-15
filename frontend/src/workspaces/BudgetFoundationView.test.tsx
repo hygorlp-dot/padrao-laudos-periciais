@@ -109,3 +109,30 @@ test("closed budget removes every mutation action while preserving detailed fina
   expect(screen.getByText("Depósito")).toBeInTheDocument();
   expect(screen.getByText("Histórico preservado · 1 revisão")).toBeInTheDocument();
 });
+
+test("accepts integer and pt-BR comma decimal inputs and normalizes them to canonical two-decimal strings", async () => {
+  const empty = { revision: 1, updated_at: "2026-08-31T12:00:00Z", snapshot: { ...snapshot, revision: 1, effort_estimates: [], proposals: [], proposal_revisions: [], court_approvals: [], payments: [], status: "DRAFT", outstanding: { amount: "0.00", currency: "BRL" } } };
+  const updated = { ...empty, revision: 2 };
+  const fetchMock = vi.fn((input, init) => Promise.resolve(String(input).endsWith("/history") ? response(200, { items: [empty] }) : init?.method === "POST" ? response(200, updated) : response(200, empty)));
+  vi.stubGlobal("fetch", fetchMock);
+  const user = userEvent.setup();
+  render(<BudgetFoundationView workspaceId={ID} />);
+
+  const hoursInput = await screen.findByLabelText("Horas estimadas");
+  const hourlyInput = screen.getByLabelText("Valor por hora");
+  expect(hoursInput).toHaveAttribute("placeholder", "0,00");
+  expect(hourlyInput).toHaveAttribute("placeholder", "0,00");
+
+  await user.type(screen.getByLabelText("Profissional ou assistente"), "Eng. Teste");
+  await user.type(hoursInput, "10");
+  await user.type(hourlyInput, "250,5");
+  await user.click(screen.getByRole("button", { name: "Registrar esforço profissional" }));
+
+  const postCall = fetchMock.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(postCall).toBeDefined();
+  expect(JSON.parse(String(postCall?.[1]?.body))).toMatchObject({
+    professional_id: "Eng. Teste",
+    estimated_hours: "10.00",
+    hourly_amount: "250.50",
+  });
+});

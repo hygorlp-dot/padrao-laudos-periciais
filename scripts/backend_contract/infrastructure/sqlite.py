@@ -768,7 +768,7 @@ class SQLiteArtifactRevisionRepository(_SQLiteRepository):
 class SQLiteApplicationStore:
     """Sessão local que expõe separadamente os dois ports de persistência."""
 
-    def __init__(self, database: str | Path, *, timeout: float = 5.0):
+    def __init__(self, database: str | Path, *, timeout: float = 15.0):
         if not isinstance(database, (str, Path)):
             raise RepositoryError("target SQLite inválido")
         target = str(database)
@@ -815,6 +815,7 @@ class SQLiteApplicationStore:
                 check_same_thread=False,
             )
             self._connection.row_factory = sqlite3.Row
+            self._connection.execute(f"PRAGMA busy_timeout = {max(1000, int(timeout * 1000))}")
             self._connection.execute("PRAGMA foreign_keys = ON")
             trusted_token = migrate(self._connection)
             lock = RLock()

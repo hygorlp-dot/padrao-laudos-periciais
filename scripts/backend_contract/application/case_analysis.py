@@ -35,7 +35,7 @@ from ..judicial_domain import (
     RepresentationLink, SourceProvenance as JudicialSourceProvenance,
 )
 from .models import thaw_payload
-from .ports import RepositoryConflict, RepositoryIntegrityError
+from .ports import ArtifactRevisionNotFound, RepositoryConflict, RepositoryIntegrityError
 
 
 _SCHEMA_PATH = Path(__file__).resolve().parents[3] / "schemas" / "case-analysis-snapshot-v1.schema.json"
@@ -279,38 +279,119 @@ class StartCaseAnalysis:
         # exatamente o conteudo que a exclusao mandou deixar de fora.
         by_document = {item.document_id: item for item in documents}
 
-        party_rows = []
-        excluded = set()
-        for source in pje_sources:
-            for row in source.pje_inventory["documents"]:
-                if not row["available"]:
-                    excluded.add(_logical_document_id(source.content_id, row["document_id"]))
-            for row in source.pje_inventory.get("party_rows", ()):
-                party_rows.append({
-                    **row,
-                    "document_id": _logical_document_id(source.content_id, row.get("document_id")),
-                })
+        curated_participants = None
+        revisions = getattr(self.save_analysis, "revisions", None)
+        if revisions is not None:
+            try:
+                from ..process_participants import (
+                    PROCESS_PARTICIPANTS_ID,
+                    PROCESS_PARTICIPANTS_KIND,
+                    ParticipantPole,
+                    ParticipantReviewState,
+                    participants_register_from_mapping,
+                )
+                register_record = revisions.latest(
+                    workspace_id,
+                    PROCESS_PARTICIPANTS_KIND,
+                    PROCESS_PARTICIPANTS_ID,
+                )
+                if register_record is not None:
+                    register = participants_register_from_mapping(register_record.payload)
+                    confirmed = tuple(
+                        item for item in register.participants
+                        if item.review_state is ParticipantReviewState.CONFIRMED
+                    )
+                    if confirmed:
+                        curated_participants = confirmed
+            except (ArtifactRevisionNotFound, ValueError, KeyError, TypeError):
+                curated_participants = None
 
-        for index, row in enumerate(party_rows, 1):
-            if row.get("document_id") in excluded:
-                continue
-            # A proveniencia nomeia o documento logico que realmente contem a
-            # pagina; atribuir tudo ao primeiro documento tornava o triplo
-            # (documento, sha, pagina) internamente inconsistente.
-            origin = by_document.get(row.get("document_id"), first)
-            source = JudicialSourceProvenance(
-                "PJE", origin.document_id, origin.source_sha256, row["page"], row["occurrence"],
-                f"OCCURRENCE-PJE-PARTY-{index:03d}",
-            )
-            entity_id, participant_id = f"ENTITY-PJE-PARTY-{index:03d}", f"PARTICIPANT-PJE-{index:03d}"
-            entities.append(JudicialEntity(entity_id, row["name"], EntityKind.UNKNOWN, (source,)))
-            pole = ProcessPole.ACTIVE if row["pole"] == "ACTIVE" else ProcessPole.PASSIVE
-            role = NormalizedProceduralRole.CLAIMANT if pole is ProcessPole.ACTIVE else NormalizedProceduralRole.DEFENDANT
-            participants.append(ProcessParticipant(participant_id, entity_id, context_id, pole, ProceduralRole(row["role"], role), True, ParticipantStatus.ACTIVE, (source,)))
-            if row.get("representative_name"):
-                representative_id = f"ENTITY-PJE-REPRESENTATIVE-{index:03d}"
-                entities.append(JudicialEntity(representative_id, row["representative_name"], EntityKind.UNKNOWN, (source,)))
-                representation_links.append(RepresentationLink(f"REPRESENTATION-PJE-{index:03d}", representative_id, (participant_id,), row["representative_role"], (source,)))
+        if curated_participants is not None:
+            for index, item in enumerate(curated_participants, 1):
+                origin_doc = first
+                page_num = 1
+                occurrence_text = item.name
+                if item.sources:
+                    src = item.sources[0]
+                    if src.logical_document_id:
+                        origin_doc = by_document.get(
+                            _logical_document_id(src.content_id, src.logical_document_id),
+                            first,
+                        )
+                    page_num = src.page
+                    occurrence_text = src.excerpt or item.name
+                source = JudicialSourceProvenance(
+                    "PJE" if pje_sources else "LOCAL_CASE_DOCUMENT",
+                    origin_doc.document_id,
+                    origin_doc.source_sha256,
+                    page_num,
+                    occurrence_text,
+                    f"OCCURRENCE-CURATED-PARTY-{index:03d}",
+                )
+                entity_id, participant_id = f"ENTITY-CURATED-PARTY-{index:03d}", f"PARTICIPANT-CURATED-{index:03d}"
+                entities.append(JudicialEntity(entity_id, item.name, item.entity_kind, (source,)))
+                pole = (
+                    ProcessPole.ACTIVE if item.pole is ParticipantPole.ACTIVE
+                    else ProcessPole.PASSIVE if item.pole is ParticipantPole.PASSIVE
+                    else ProcessPole.THIRD_PARTY
+                )
+                participants.append(
+                    ProcessParticipant(
+                        participant_id,
+                        entity_id,
+                        context_id,
+                        pole,
+                        ProceduralRole(item.role_label, item.normalized_role),
+                        True,
+                        ParticipantStatus.ACTIVE,
+                        (source,),
+                    )
+                )
+                for rep_index, rep in enumerate(item.representatives, 1):
+                    representative_id = f"ENTITY-CURATED-REP-{index:03d}-{rep_index:02d}"
+                    entities.append(JudicialEntity(representative_id, rep.name, EntityKind.NATURAL_PERSON, (source,)))
+                    representation_links.append(
+                        RepresentationLink(
+                            f"REPRESENTATION-CURATED-{index:03d}-{rep_index:02d}",
+                            representative_id,
+                            (participant_id,),
+                            rep.role_label,
+                            (source,),
+                        )
+                    )
+        else:
+            party_rows = []
+            excluded = set()
+            for source in pje_sources:
+                for row in source.pje_inventory["documents"]:
+                    if not row["available"]:
+                        excluded.add(_logical_document_id(source.content_id, row["document_id"]))
+                for row in source.pje_inventory.get("party_rows", ()):
+                    party_rows.append({
+                        **row,
+                        "document_id": _logical_document_id(source.content_id, row.get("document_id")),
+                    })
+
+            for index, row in enumerate(party_rows, 1):
+                if row.get("document_id") in excluded:
+                    continue
+                # A proveniencia nomeia o documento logico que realmente contem a
+                # pagina; atribuir tudo ao primeiro documento tornava o triplo
+                # (documento, sha, pagina) internamente inconsistente.
+                origin = by_document.get(row.get("document_id"), first)
+                source = JudicialSourceProvenance(
+                    "PJE", origin.document_id, origin.source_sha256, row["page"], row["occurrence"],
+                    f"OCCURRENCE-PJE-PARTY-{index:03d}",
+                )
+                entity_id, participant_id = f"ENTITY-PJE-PARTY-{index:03d}", f"PARTICIPANT-PJE-{index:03d}"
+                entities.append(JudicialEntity(entity_id, row["name"], EntityKind.UNKNOWN, (source,)))
+                pole = ProcessPole.ACTIVE if row["pole"] == "ACTIVE" else ProcessPole.PASSIVE
+                role = NormalizedProceduralRole.CLAIMANT if pole is ProcessPole.ACTIVE else NormalizedProceduralRole.DEFENDANT
+                participants.append(ProcessParticipant(participant_id, entity_id, context_id, pole, ProceduralRole(row["role"], role), True, ParticipantStatus.ACTIVE, (source,)))
+                if row.get("representative_name"):
+                    representative_id = f"ENTITY-PJE-REPRESENTATIVE-{index:03d}"
+                    entities.append(JudicialEntity(representative_id, row["representative_name"], EntityKind.UNKNOWN, (source,)))
+                    representation_links.append(RepresentationLink(f"REPRESENTATION-PJE-{index:03d}", representative_id, (participant_id,), row["representative_role"], (source,)))
         context = ProceduralContext(
             context_id=context_id,
             instance_label=(pje_sources[0].pje_inventory.get("instance_label") or "NÃO CLASSIFICADA") if pje_sources else "NÃO CLASSIFICADA",

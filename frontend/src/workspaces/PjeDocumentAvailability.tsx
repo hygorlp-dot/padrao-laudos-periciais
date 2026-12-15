@@ -7,26 +7,34 @@ type LoadState =
   | { kind: "unreadable" }
   | { kind: "ready"; intakes: PjeIntake[] };
 
-export function PjeDocumentAvailability({ workspaceId, refreshKey }: { workspaceId: string; refreshKey: number }) {
+export function PjeDocumentAvailability({
+  workspaceId,
+  refreshKey,
+  sourceNames,
+}: {
+  workspaceId: string;
+  refreshKey: number;
+  sourceNames?: ReadonlyMap<string, string>;
+}) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [loaded, setLoaded] = useState<{ key: string; state: LoadState } | null>(null);
+  const [loaded, setLoaded] = useState<{ workspaceId: string; key: string; state: LoadState } | null>(null);
   const loadKey = `${workspaceId}:${refreshKey}:${reloadKey}`;
   useEffect(() => {
     const controller = new AbortController();
     getPjeIntakes(workspaceId, controller.signal).then(
-      (intakes) => setLoaded({ key: loadKey, state: intakes === null ? { kind: "absent" } : { kind: "ready", intakes } }),
+      (intakes) => setLoaded({ workspaceId, key: loadKey, state: intakes === null ? { kind: "absent" } : { kind: "ready", intakes } }),
       // Um workspace sem PJe devolve null acima. Chegar aqui significa leitura
       // falha, que não pode ser exibida como "não há documentos".
-      () => { if (!controller.signal.aborted) setLoaded({ key: loadKey, state: { kind: "unreadable" } }); },
+      () => { if (!controller.signal.aborted) setLoaded({ workspaceId, key: loadKey, state: { kind: "unreadable" } }); },
     );
     return () => controller.abort();
   }, [workspaceId, loadKey]);
 
-  // Derivar em vez de setar: enquanto a carga corrente não chega, o inventário
-  // de um workspace anterior nunca aparece como se fosse deste.
-  const state: LoadState = loaded !== null && loaded.key === loadKey ? loaded.state : { kind: "loading" };
+  // Mantém o inventário do MESMO workspace visível durante recargas (sem flicker),
+  // mas nunca vaza estado de um workspace anterior ao trocar de perícia.
+  const state: LoadState = loaded !== null && loaded.workspaceId === workspaceId ? loaded.state : { kind: "loading" };
 
   if (state.kind === "loading" || state.kind === "absent") return null;
   if (state.kind === "unreadable") {
@@ -44,6 +52,7 @@ export function PjeDocumentAvailability({ workspaceId, refreshKey }: { workspace
     try {
       const updated = await setPjeDocumentAvailability(workspaceId, intake, documentId, available);
       setLoaded({
+        workspaceId,
         key: loadKey,
         state: {
           kind: "ready",
@@ -62,16 +71,20 @@ export function PjeDocumentAvailability({ workspaceId, refreshKey }: { workspace
   return <section className="pje-document-availability" aria-labelledby="pje-documents-title">
     <div><h3 id="pje-documents-title">Documentos identificados no PJe</h3><p>Desative um documento para mantê-lo fora da análise sem removê-lo do processo.</p></div>
     {error ? <p role="alert">Não foi possível salvar a disponibilidade. A lista foi recarregada; tente novamente.</p> : null}
-    {intakes.map((intake) => <div key={intake.inventory.storage_content_id}>
-      {intakes.length > 1 ? <h4>{intake.inventory.instance_label}</h4> : null}
-      {intake.inventory.status === "BLOCKED" ? <p role="status">
-        Não foi possível separar os documentos deste arquivo: {intake.inventory.diagnostics.map((item) => item.detail).join("; ")}
-      </p> : null}
-      <ul>{intake.inventory.documents.map((item) => <li key={item.document_id}>
-        <div><strong>{item.title}</strong><span>PJe {item.id_pje} · páginas {item.page_start}–{item.page_end}</span></div>
-        <label><input type="checkbox" checked={item.available} disabled={busy !== null} onChange={(event) => void toggle(intake, item.document_id, event.currentTarget.checked)} /> Disponível para análise</label>
-      </li>)}</ul>
-    </div>)}
+    {intakes.map((intake) => {
+      const sourceName = sourceNames?.get(intake.inventory.storage_content_id);
+      const heading = sourceName ? `${sourceName} · ${intake.inventory.instance_label}` : intake.inventory.instance_label;
+      return <div key={intake.inventory.storage_content_id}>
+        {intakes.length > 1 || sourceName ? <h4>{heading}</h4> : null}
+        {intake.inventory.status === "BLOCKED" ? <p role="status">
+          Não foi possível separar os documentos deste arquivo: {intake.inventory.diagnostics.map((item) => item.detail).join("; ")}
+        </p> : null}
+        <ul>{intake.inventory.documents.map((item) => <li key={item.document_id}>
+          <div><strong>{item.title}</strong> <span>PJe {item.id_pje} · páginas {item.page_start}–{item.page_end}</span></div>
+          <label><input type="checkbox" checked={item.available} disabled={busy !== null} onChange={(event) => void toggle(intake, item.document_id, event.currentTarget.checked)} /> Disponível para análise</label>
+        </li>)}</ul>
+      </div>;
+    })}
     {busy ? <p role="status">Salvando disponibilidade…</p> : null}
   </section>;
 }
