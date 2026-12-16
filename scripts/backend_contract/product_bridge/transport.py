@@ -376,6 +376,24 @@ class ProductBridge:
             return self._max_document_body_bytes
         return self._max_body_bytes
 
+    def _upstream_timeout_for(self, method: str, upstream_target: str) -> float:
+        # Operações locais pesadas (empacotamento de backup com PDFs reais,
+        # conversão Word 16 -> PDF e verificação/promoção de recovery) podem
+        # legitimamente ultrapassar 30 s sem que o serviço local esteja fora.
+        if method == "POST" and (
+            re.fullmatch(
+                rf"/v1/workspaces/{_CANONICAL_UUID.pattern}/(?:backup|delivery-snapshot/render)",
+                upstream_target,
+            )
+            or upstream_target in _RECOVERY_UPLOAD_TARGETS
+            or re.fullmatch(
+                rf"/v1/recovery/sessions/{_CANONICAL_UUID.pattern}/promote",
+                upstream_target,
+            )
+        ):
+            return max(self._request_timeout_seconds, 180.0)
+        return self._request_timeout_seconds
+
     def __repr__(self) -> str:
         return f"ProductBridge(public_origin={self._public_origin!r})"
 
@@ -457,7 +475,7 @@ class ProductBridge:
             upstream_headers["Content-Length"] = str(body_size)
         connection = http.client.HTTPConnection(
             *self._upstream_address,
-            timeout=self._request_timeout_seconds,
+            timeout=self._upstream_timeout_for(method, upstream_target),
         )
         retained_connection = False
         try:

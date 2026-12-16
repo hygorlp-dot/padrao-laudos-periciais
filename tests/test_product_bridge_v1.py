@@ -1213,3 +1213,25 @@ def test_oversized_body_is_refused_honestly_instead_of_resetting_the_connection(
         runtime.close()
 
     assert status == 400
+
+
+def test_long_running_local_operations_extend_bridge_upstream_timeout(tmp_path):
+    bridge = ProductBridge(
+        frontend_root=frontend_build(tmp_path),
+        public_origin="http://127.0.0.1:8765",
+        upstream_address=("127.0.0.1", 8766),
+        token=TOKEN,
+        max_body_bytes=1_048_576,
+        max_document_body_bytes=134_217_728,
+        request_timeout_seconds=30.0,
+        recovery_mutation_supported=True,
+    )
+    ws = "11111111-1111-4111-8111-111111111111"
+    session = "22222222-2222-4222-8222-222222222222"
+    assert bridge._upstream_timeout_for("POST", f"/v1/workspaces/{ws}/backup") == 180.0
+    assert bridge._upstream_timeout_for("POST", f"/v1/workspaces/{ws}/delivery-snapshot/render") == 180.0
+    assert bridge._upstream_timeout_for("POST", "/v1/recovery/verify") == 180.0
+    assert bridge._upstream_timeout_for("POST", "/v1/recovery/staging") == 180.0
+    assert bridge._upstream_timeout_for("POST", f"/v1/recovery/sessions/{session}/promote") == 180.0
+    assert bridge._upstream_timeout_for("GET", f"/v1/workspaces/{ws}/materials") == 30.0
+    assert bridge._upstream_timeout_for("POST", "/v1/workspaces") == 30.0
